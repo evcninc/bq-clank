@@ -1,0 +1,1 @@
+{"dependencies":{"@noble/post-quantum":"^0.8.1","clanker-sdk":"5.1.1","viem":"^2.49.3"},"description":"BQ CLANK — dual post-quantum sealed Clanker v5 launches on Base","name":"bq-clank","private":true,"type":"module"}
