@@ -124,7 +124,7 @@ export default async function handler(req, res) {
   // Dev-buy output lands in the launcher contract (Clanker sends it to the
   // factory caller), and the launcher has no rescue path. Refuse dev buys
   // until launcher v2 forwards bought tokens to the creator.
-  if (devBuyEth !== '0' && Number(devBuyEth) > 0) {
+  if (devBuyEth !== '0' && Number(devBuyEth) > 0 && process.env.BQ_LAUNCHER_V2 !== '1') {
     return res.status(400).json({ error: 'Dev buy is temporarily disabled: bought tokens would land in the launcher contract instead of your wallet. Launch with dev buy 0 and buy right after launch.' });
   }
   let devBuyWei;
