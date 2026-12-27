@@ -6,6 +6,8 @@ module.exports = {
   },
   paths: { sources: "./src", tests: "./test", cache: "./cache", artifacts: "./artifacts" },
   networks: {
-    hardhat: {},
+    hardhat: process.env.FORK_BASE
+      ? { forking: { url: process.env.BASE_RPC || "https://mainnet.base.org" }, chainId: 8453 }
+      : {},
   },
 };
