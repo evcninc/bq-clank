@@ -1518,11 +1518,56 @@ setInterval(() => { if (!document.hidden && $('page-markets').classList.contains
 /* ---------- wallet (EIP-6963 picker, explicit choice) ---------- */
 const wallets = new Map();
 let provider = null, account = null;
+const WALLET_SESSION_KEY = 'bq-clank-wallet-session-v1';
+const boundWalletProviders = new WeakSet();
+let walletRestoreRunning = false;
+function readWalletSession() {
+  try {
+    const raw = localStorage.getItem(WALLET_SESSION_KEY) || sessionStorage.getItem(WALLET_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+function saveWalletSession(item) {
+  if (!account) return;
+  const info = (item && item.info) || {};
+  const session = {
+    rdns: info.rdns || '',
+    name: info.name || legacyWalletName(provider, 'Browser wallet'),
+    account,
+    chainId: '0x2105',
+    savedAt: Date.now(),
+  };
+  try { localStorage.setItem(WALLET_SESSION_KEY, JSON.stringify(session)); } catch (e) {}
+  try { sessionStorage.setItem(WALLET_SESSION_KEY, JSON.stringify(session)); } catch (e) {}
+}
+function clearWalletSession() {
+  try { localStorage.removeItem(WALLET_SESSION_KEY); } catch (e) {}
+  try { sessionStorage.removeItem(WALLET_SESSION_KEY); } catch (e) {}
+}
+function bindWalletEvents(p, item) {
+  if (!p || !p.on || boundWalletProviders.has(p)) return;
+  boundWalletProviders.add(p);
+  p.on('accountsChanged', a => {
+    if (provider !== p) return;
+    account = a && a[0] ? a[0] : null;
+    if (account) saveWalletSession(item);
+    else clearWalletSession();
+    renderWallet();
+  });
+  p.on('chainChanged', () => { if (provider === p) renderWallet(); });
+  p.on('disconnect', () => {
+    if (provider !== p) return;
+    account = null;
+    clearWalletSession();
+    renderWallet();
+  });
+}
 window.addEventListener('eip6963:announceProvider', e => {
   const d = e.detail;
   if (d && d.info && d.provider) {
     wallets.set(d.info.uuid, d);
     if ($('walletModal').classList.contains('on')) renderWalletOptions();
+    if (!account && readWalletSession()) setTimeout(restoreWalletSession, 50);
   }
 });
 window.dispatchEvent(new Event('eip6963:requestProvider'));
@@ -1550,7 +1595,7 @@ function collectWalletItems() {
   legacy.forEach(w => {
     if (w.provider && typeof w.provider.request === 'function' && !seen.has(w.provider)) {
       seen.add(w.provider);
-      items.push({ info: { name: w.name, icon: '' }, provider: w.provider });
+      items.push({ info: { name: w.name, icon: '', rdns: 'legacy:' + w.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') }, provider: w.provider });
     }
   });
   return items;
@@ -1559,11 +1604,17 @@ function renderWalletOptions() {
   const list = $('walletList');
   const items = collectWalletItems();
   if (items.length) {
-    list.innerHTML = items.map((w, i) => '<button class="wallet-opt" data-i="' + i + '" type="button">'
+    list.innerHTML = (account
+        ? '<p class="sec-sub">Connected as <b>' + esc(short(account)) + '</b>. Choose another wallet to switch, or disconnect this session.</p>'
+          + '<button class="wallet-opt" id="walletDisconnect" type="button">Disconnect wallet</button>'
+        : '')
+      + items.map((w, i) => '<button class="wallet-opt" data-i="' + i + '" type="button">'
         + (w.info.icon ? '<img src="' + esc(w.info.icon) + '" alt="">' : '')
         + esc(w.info.name || 'Wallet') + '</button>').join('');
-    list.querySelectorAll('.wallet-opt').forEach(btn => {
-      btn.addEventListener('click', () => connectWallet(items[Number(btn.dataset.i)].provider, btn));
+    const disconnectBtn = $('walletDisconnect');
+    if (disconnectBtn) disconnectBtn.addEventListener('click', disconnectWallet);
+    list.querySelectorAll('.wallet-opt[data-i]').forEach(btn => {
+      btn.addEventListener('click', () => connectWallet(items[Number(btn.dataset.i)].provider, btn, items[Number(btn.dataset.i)]));
     });
     return;
   }
@@ -1596,7 +1647,7 @@ function openWalletModal() {
 $('walletClose').addEventListener('click', () => $('walletModal').classList.remove('on'));
 $('walletModal').addEventListener('click', e => { if (e.target.id === 'walletModal') $('walletModal').classList.remove('on'); });
 
-async function connectWallet(p, btn) {
+async function connectWallet(p, btn, item) {
   const opts = [...document.querySelectorAll('#walletList .wallet-opt')];
   opts.forEach(b => { b.disabled = true; });
   if (btn) btn.textContent = 'Connecting… approve in your wallet';
@@ -1616,10 +1667,8 @@ async function connectWallet(p, btn) {
         }]});
       } else throw e;
     }
-    if (p.on) {
-      p.on('accountsChanged', a => { account = a && a[0] ? a[0] : null; renderWallet(); });
-      p.on('chainChanged', () => renderWallet());
-    }
+    bindWalletEvents(p, item);
+    saveWalletSession(item);
     $('walletModal').classList.remove('on');
     renderWallet();
   } catch (e) {
@@ -1631,6 +1680,53 @@ async function connectWallet(p, btn) {
     renderWalletOptions();
   }
 }
+async function restoreWalletSession() {
+  if (account || walletRestoreRunning) return;
+  const session = readWalletSession();
+  if (!session || !session.account) return;
+  walletRestoreRunning = true;
+  try {
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    for (let attempt = 0; attempt < 14 && !account; attempt++) {
+      const items = collectWalletItems();
+      const item = items.find(w => session.rdns && w.info && w.info.rdns === session.rdns)
+        || items.find(w => session.name && w.info && w.info.name === session.name);
+      if (item) {
+        try {
+          // eth_accounts is silent: it restores an already-approved session
+          // after refresh without opening another connect prompt.
+          const accounts = await item.provider.request({ method: 'eth_accounts' });
+          const restored = (accounts || []).find(a => a.toLowerCase() === String(session.account).toLowerCase())
+            || (accounts && accounts[0]);
+          if (restored) {
+            provider = item.provider;
+            account = restored;
+            bindWalletEvents(provider, item);
+            saveWalletSession(item);
+            renderWallet();
+            return;
+          }
+        } catch (e) { /* wallet locked or permission removed; keep session for a later retry */ }
+      }
+      await new Promise(resolve => setTimeout(resolve, 180));
+    }
+  } finally {
+    walletRestoreRunning = false;
+  }
+}
+async function disconnectWallet() {
+  const p = provider;
+  account = null;
+  provider = null;
+  clearWalletSession();
+  $('walletModal').classList.remove('on');
+  renderWallet();
+  try {
+    if (p && p.request) {
+      await p.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] });
+    }
+  } catch (e) { /* local session is already cleared */ }
+}
 async function renderWallet() {
   const btns = [$('connectBtn'), $('connectBtn2')];
   if (!account) {
@@ -1640,7 +1736,11 @@ async function renderWallet() {
     return;
   }
   btns.forEach(b => b.textContent = short(account));
-  $('walletTitle').textContent = 'Connected on Base Mainnet';
+  let chainId = null;
+  try { chainId = await provider.request({ method: 'eth_chainId' }); } catch (e) {}
+  $('walletTitle').textContent = chainId && String(chainId).toLowerCase() !== '0x2105'
+    ? 'Connected — switch wallet to Base Mainnet'
+    : 'Connected on Base Mainnet';
   let bal = '';
   try {
     const hex = await provider.request({ method: 'eth_getBalance', params: [account, 'latest'] });
@@ -1650,6 +1750,9 @@ async function renderWallet() {
 }
 $('connectBtn').addEventListener('click', openWalletModal);
 $('connectBtn2').addEventListener('click', openWalletModal);
+restoreWalletSession();
+window.addEventListener('focus', restoreWalletSession);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) restoreWalletSession(); });
 
 /* ---------- launch form ---------- */
 let tax = 2, routing = 'dividends', logoDataUrl = null;
