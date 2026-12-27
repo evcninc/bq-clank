@@ -401,7 +401,7 @@ async function runStep(step,index){
     let estimate;
     try{estimate=BigInt(await provider.request({method:'eth_estimateGas',params:[tx]}))}
     catch(e){throw new Error('Simulation failed for '+step.title+': '+((e&&e.message)||e)+'\nNothing was sent.')}
-    const gasLimit=estimate*120n/100n;
+    const gasLimit=estimate*103n/100n; // small buffer: launcher estimate x1.2 exceeds some wallets' gas cap (OKX)
     const cost=gasPriceWei!==null?' · ≈ '+fmtEth(gasLimit*gasPriceWei):'';
     const summary='Base Mainnet (8453)\nFrom: '+account+'\nAction: '+(step.id==='setLauncher'?'Lock registry to launcher (permanent)':'Deploy '+step.title)+'\nEstimated gas: '+estimate.toLocaleString('en-US')+' (limit '+gasLimit.toLocaleString('en-US')+')'+cost+'\nValue: 0 ETH\n\nThis does not launch a token. Continue to wallet signing?';
     if(!confirm(summary)){setStatus('deployStatus','info','Cancelled before signing. Nothing was sent.');return}
