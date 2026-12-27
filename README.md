@@ -42,9 +42,12 @@ routing, wallet or dev buy after sealing invalidates the seal.
 
 ## Going live (EL steps, in order)
 
-1. `npm install`, then `node scripts/keygen.mjs` — back up `.env.local`
-   offline. Never paste seeds in chat.
-2. Deploy contracts per `contracts/README.md` (Keccak helper → ML-DSA-65
+1. Open `/deploy.html` on the deployed site. It generates Key v0 in EL's
+   browser, forces a backup `.env` download before any deploy button
+   unlocks, and never stores seeds in local storage. Back the file up
+   offline; never paste seeds in chat. (`scripts/keygen.mjs` remains the
+   local alternative — use one key only.)
+2. Sign the seven contract steps on `/deploy.html` in order (Keccak helper → ML-DSA-65
    kernel → ML-DSA-65 wrapper → SLH-DSA verifier → registry → launcher →
    `setLauncher`). The ML-DSA-65 register/verify wrapper is built and
    tested locally and on a Base fork (deploy + register + verify only —
@@ -60,9 +63,11 @@ routing, wallet or dev buy after sealing invalidates the seal.
    from registry `Recorded` events.
 4. Deploy the site (Vercel, Framework Preset: Other). `/api/status` then
    reports `launchReady: true` and the Launch page goes live.
-5. First launch with a small dev buy; verify the token on the Verify page
-   and Clanker before posting. Check wallet activity before any retry —
-   a second launch creates a second token.
+5. Token launch is a separate EL order after deployment. EL's standing
+   requirements for that later launch: description and website must be
+   filled and readable on Clanker, first buy 0.001 ETH. Verify the token
+   on the Verify page and Clanker before posting. Check wallet activity
+   before any retry — a second launch creates a second token.
 
 Until step 4, the site is honest about it: Markets read live Clanker data,
 Launch prepares the form and can generate a clearly-labelled local TEST
