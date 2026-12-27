@@ -150,6 +150,18 @@ describe("BQ CLANK dual PQ launch gate", function () {
     assert.equal(await factory.lastCallHash(), ethers.keccak256(CLANKER_CALLDATA));
   });
 
+  it("dev-buy output landing in the launcher is forwarded to the creator", async function () {
+    await factory.setDevBuy(await token.getAddress(), 388738n);
+    const s = await signLaunch();
+    const tx = await launch(creator, s);
+    const receipt = await tx.wait();
+    assert.equal(await token.balanceOf(creator.address), 388738n);
+    assert.equal(await token.balanceOf(await launcher.getAddress()), 0n);
+    const fwd = findEvent(receipt, launcher, "DevBuyForwarded");
+    assert.ok(fwd, "DevBuyForwarded event missing");
+    assert.equal(fwd.args.amount, 388738n);
+  });
+
   it("digestFor matches the off-chain abi.encode spec byte-for-byte", async function () {
     const s = await signLaunch();
     const chainId = (await ethers.provider.getNetwork()).chainId;
