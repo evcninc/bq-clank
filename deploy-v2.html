@@ -178,10 +178,10 @@ function loadState(){try{const saved=JSON.parse(localStorage.getItem(STATE_KEY)|
 helper:{address:'0x8e967a703ac80816e92cfad913d3f7ea904f3d5b'},
 kernel:{address:'0xa2f2fcd2c19f35ab8e9532c28304a9ea4afd30f015'},
 wrapper:{address:'0x32c340a814d2fcb68c69f8cad7ec2fc09e89bdbd'},
-slh:{address:'0x5147d75f592d09059bbdd2b96cbe2d68b00c0d9'},
+slh:{address:'0x51471d75f592d09059bbdd2b96cbe2d68b00c0d9'},
 registerMl:{handle:'0x38682ff7e0861e1802018d02483eafbc269f44c59819472478d035fd54dd157e77fd991bd5012fc7'},
 registerSlh:{handle:'0x8a5a4ac88b003982f164dcef3e459be9d0f7de408b14a378d9db6327bac705dd'}};
-return {...base,...saved}}catch(e){return{}}}
+const merged={...base,...saved};merged.slh=base.slh;if(saved.launcher&&saved.launcher.address&&saved.launcher.address.toLowerCase()==='0xc0ba99f5d017e474b258b05d4efca79277bff6fe'){delete merged.launcher;delete merged.setLauncher;delete merged.keyHashes}return merged}catch(e){return{}}}
 function saveState(){try{localStorage.setItem(STATE_KEY,JSON.stringify(state))}catch(e){}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function short(a){return a?a.slice(0,6)+'…'+a.slice(-4):'—'}
