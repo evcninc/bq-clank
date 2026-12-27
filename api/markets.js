@@ -136,8 +136,7 @@ async function registryRecord(client, registry, token) {
   }
 }
 
-async function scanRegistryRecords(client, registry) {
-  const deployBlockRaw = process.env.BQ_REGISTRY_DEPLOY_BLOCK;
+async function scanRegistryRecords(client, registry, deployBlockRaw) {
   if (!deployBlockRaw || !/^\d+$/.test(deployBlockRaw)) return null;
 
   const fromBlock = BigInt(deployBlockRaw);
@@ -171,13 +170,18 @@ async function scanRegistryRecords(client, registry) {
 }
 
 async function buildSealedRows(rows, registry) {
-  if (!registry) return { sealedRows: [], sealedCount: 0, registryLive: false };
+  const registries = config().registries || (registry ? [{ address: registry, deployBlock: process.env.BQ_REGISTRY_DEPLOY_BLOCK }] : []);
+  if (!registries.length) return { sealedRows: [], sealedCount: 0, registryLive: false };
 
   const client = publicClient();
   const byAddress = new Map(rows.map(t => [t.token.toLowerCase(), t]));
 
   try {
-    const records = await scanRegistryRecords(client, registry);
+    let records = null;
+    for (const r of registries) {
+      const part = await scanRegistryRecords(client, r.address, r.deployBlock);
+      if (part) records = (records || []).concat(part);
+    }
     if (records) {
       const unique = [...new Map(records.map(r => [r.token.toLowerCase(), r])).values()];
       const latestRecords = unique.slice(-20).reverse();
@@ -219,7 +223,8 @@ async function buildSealedRows(rows, registry) {
   }
 
   const checks = await Promise.all(rows.map(async t => {
-    const record = await registryRecord(client, registry, t.token);
+    let record = null;
+    for (const r of registries) { record = await registryRecord(client, r.address, t.token); if (record) break; }
     t.bqSealed = !!record;
     if (record) {
       t.bqCreator = record.creator;
@@ -245,7 +250,8 @@ export default async function handler(req, res) {
       try {
         const single = await fetchTokenRow(q);
         if (single) {
-          const record = registry ? await registryRecord(publicClient(), registry, single.token) : null;
+          let record = null;
+          for (const r of (config().registries || [])) { record = await registryRecord(publicClient(), r.address, single.token); if (record) break; }
           single.bqSealed = !!record;
           rows.unshift(single);
         }
