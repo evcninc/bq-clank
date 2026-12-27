@@ -57,7 +57,10 @@ async function pinLogoToIpfs(logo) {
     body: form,
     signal: AbortSignal.timeout(30000),
   });
-  if (!r.ok) throw new Error('Logo pinning failed (Pinata ' + r.status + '). Launch stopped — your token will not go live without its logo.');
+  if (!r.ok) {
+    const detail = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 180);
+    throw new Error('Logo pinning failed (Pinata ' + r.status + (detail ? ': ' + detail : '') + '). Launch stopped — your token will not go live without its logo.');
+  }
   const j = await r.json();
   if (!j.IpfsHash) throw new Error('Logo pinning returned no hash. Launch stopped.');
   return 'ipfs://' + j.IpfsHash;
