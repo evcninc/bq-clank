@@ -361,7 +361,10 @@ function canRun(step,index){
   if(busy||stepDone(step.id)||!prereqDone(index))return false;
   if(!keyMaterial||!backupDownloaded||!$('backupCheck').checked||!account)return false;
   if((step.id==='launcher'||step.id==='setLauncher')&&keyMismatch())return false;
-  if(state.deployer&&account&&state.deployer.toLowerCase()!==account.toLowerCase())return false;
+  // Launcher deployment is ownerless: if OKX rejects its large gas, another
+  // funded wallet (e.g. MetaMask) may sign step 6 only. Step 7 must return
+  // to the registry deployer recorded in state.deployer.
+  if(state.deployer&&account&&state.deployer.toLowerCase()!==account.toLowerCase()&&step.id!=='launcher')return false;
   return true;
 }
 function buildTx(step){
@@ -421,7 +424,8 @@ async function runStep(step,index){
       if(!code||code==='0x')throw new Error('No code at deployed address '+address+'. Stop and verify manually.');
       state[step.id]={address,tx:txHash,block};
     }
-    if(!state.deployer)state.deployer=account;
+    if(!state.deployer&&step.id!=='launcher')state.deployer=account;
+    if(step.id==='launcher')state.launcherDeployer=account;
     if(step.id==='launcher')state.keyHashes={mlHash:keyMaterial.mlHash,slhHash:keyMaterial.slhHash};
     saveState();
     setStatus('deployStatus','ok',step.title+' complete.\nTx: '+txHash+(state[step.id].address?'\nAddress: '+state[step.id].address:''));
@@ -507,7 +511,9 @@ function renderAll(){
   $('connectBtn2').textContent=account?short(account):'Connect wallet';
   $('walletInfo').textContent=account||'Not connected';
   if(state.deployer&&account&&state.deployer.toLowerCase()!==account.toLowerCase())
-    setStatus('walletStatus','err','This deployment was started by '+state.deployer+'. Reconnect that wallet to resume.');
+    setStatus('walletStatus',stepDone('launcher')?'err':'info',stepDone('launcher')
+      ?'Reconnect the registry deployer '+state.deployer+' to sign step 7.'
+      :'Step 6 may be signed by this wallet. Reconnect registry deployer '+state.deployer+' for step 7.');
   renderSteps();renderEnv();renderCost();
 }
 window.__bqDeployTest={getState:()=>JSON.parse(JSON.stringify(state)),getKeyHashes:()=>keyMaterial?{mlHash:keyMaterial.mlHash,slhHash:keyMaterial.slhHash}:null,totalGas:TOTAL_GAS,artifacts:ARTIFACTS};
