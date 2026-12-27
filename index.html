@@ -1214,7 +1214,9 @@ async function openTokenDetail(ca) {
     const r = await fetch('https://api.dexscreener.com/latest/dex/tokens/' + ca, { signal: AbortSignal.timeout(6000) });
     if (r.ok) {
       const j = await r.json();
-      const pair = (j.pairs || []).find(x => x.chainId === 'base') || (j.pairs || [])[0];
+      const dexPairs = (j.pairs || []).filter(x => x.chainId === 'base');
+      const pair = dexPairs.find(x => t && t.poolAddress && x.pairAddress && x.pairAddress.toLowerCase() === t.poolAddress.toLowerCase())
+        || dexPairs.sort((a, b) => ((b.liquidity && b.liquidity.usd) || 0) - ((a.liquidity && a.liquidity.usd) || 0))[0] || (j.pairs || [])[0];
       if (pair && detailCa === ca) {
         t = {
           ...(t || { name: pair.baseToken.name, symbol: pair.baseToken.symbol, token: ca, type: 'clanker_tax', bqSealed: false }),
@@ -1250,8 +1252,8 @@ function renderTokenDetail(t) {
       + '<button type="button" class="chart-tf" data-view="dex">DexScreener</button>'
       + '<button type="button" class="chart-tf on" data-view="native">Native chart</button>'
       + '<span class="chart-ohlc" id="chartOhlc"></span></div>'
-      + '<div id="dexWrap" hidden><iframe id="dexFrame" class="chart-frame" data-src="' + dexEmbed + '" title="DexScreener live chart and trades" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>'
-      + '<div id="dexBlocked" class="detail-state" hidden>DexScreener embeds are blocked inside this preview panel, so the frame would show a broken icon. The native live chart above works here; on the deployed site this tab is the real DexScreener chart + trades.<br><br>'
+      + '<div id="dexWrap" hidden><div id="dexStatus" class="detail-state" hidden></div><iframe id="dexFrame" class="chart-frame" data-src="' + dexEmbed + '" title="DexScreener live chart and trades" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>'
+      + '<div id="dexBlocked" class="detail-state" hidden>DexScreener is still indexing this pool. The native live chart is available now, and this tab will load automatically once DexScreener lists the pair.<br><br>'
       + '<a class="badge" href="https://dexscreener.com/base/' + esc(pool) + '" target="_blank" rel="noopener">Open DexScreener ↗</a></div></div>'
       + '<div id="nativeWrap">'
       + '<div class="chart-tools">'
@@ -1321,32 +1323,71 @@ function renderTokenDetail(t) {
 function wireDetailChart(pool, ca, priceUsd) {
   const dexWrap = $('dexWrap'), nativeWrap = $('nativeWrap'), frame = $('dexFrame'), note = $('chartNote');
   if (!dexWrap || !nativeWrap || !frame) return;
-  // The real DexScreener embed only loads on the deployed site (top-level
-  // https, not a preview file/panel — panels block external iframes and show
-  // a broken icon). Everywhere else the native live chart is the working
-  // default and the DexScreener tab explains + links out instead of
-  // rendering a blocked frame.
-  let inPanel = false;
-  try { inPanel = window.self !== window.top; } catch (e) { inPanel = true; }
-  const deployedLike = location.protocol === 'https:' && !inPanel
-    && !/preview/i.test(location.pathname);
   let nativeLoaded = false, currentTf = '24H';
+  let dexState = 'unknown', dexChecking = null, dexRetryTimer = null;
+  const dexStatus = $('dexStatus'), dexBlocked = $('dexBlocked');
+  const setDexMessage = html => {
+    frame.hidden = true;
+    if (dexBlocked) dexBlocked.hidden = true;
+    if (dexStatus) { dexStatus.innerHTML = html; dexStatus.hidden = false; }
+  };
+  const checkDexPair = async () => {
+    if (dexState === 'indexed') return true;
+    if (dexChecking) return dexChecking;
+    dexChecking = (async () => {
+      try {
+        const r = await fetch('https://api.dexscreener.com/latest/dex/pairs/base/' + pool,
+          { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(7000) });
+        const j = r.ok ? await r.json() : null;
+        const pairs = (j && (j.pairs || (j.pair ? [j.pair] : []))) || [];
+        dexState = pairs.some(x => x && x.pairAddress && x.pairAddress.toLowerCase() === pool.toLowerCase())
+          ? 'indexed' : 'not-indexed';
+      } catch (e) {
+        dexState = 'error';
+      } finally {
+        dexChecking = null;
+      }
+      return dexState === 'indexed';
+    })();
+    return dexChecking;
+  };
+  const loadDex = async () => {
+    setDexMessage('Checking DexScreener pair…');
+    const indexed = await checkDexPair();
+    if (detailCa !== ca || dexWrap.hidden) return;
+    if (indexed) {
+      if (dexStatus) dexStatus.hidden = true;
+      if (dexBlocked) dexBlocked.hidden = true;
+      frame.hidden = false;
+      if (!frame.src) frame.src = frame.dataset.src;
+      if (note) note.innerHTML = 'Live DexScreener chart and trades for this pool on Base. '
+        + '<a href="https://dexscreener.com/base/' + esc(pool) + '" target="_blank" rel="noopener" style="color:var(--blue2);font-weight:750">Open DexScreener ↗</a>';
+      return;
+    }
+    const message = dexState === 'error'
+      ? 'DexScreener could not be reached right now. The native live chart remains available.'
+      : 'DexScreener is still indexing this new pool, so its chart cannot load yet. The native live chart is already available.';
+    setDexMessage(message + '<br><br>'
+      + '<button type="button" class="badge" id="dexRetry">Check again</button> '
+      + '<button type="button" class="badge" id="dexNative">View native chart</button> '
+      + '<a class="badge" href="https://dexscreener.com/base/' + esc(pool) + '" target="_blank" rel="noopener">Open DexScreener ↗</a>');
+    const retry = $('dexRetry'), nativeBtn = $('dexNative');
+    if (retry) retry.onclick = () => { dexState = 'unknown'; loadDex(); };
+    if (nativeBtn) nativeBtn.onclick = () => show('native');
+    clearTimeout(dexRetryTimer);
+    dexRetryTimer = setTimeout(() => {
+      if (detailCa === ca && !dexWrap.hidden) { dexState = 'unknown'; loadDex(); }
+    }, 30000);
+  };
   const show = view => {
     document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
     dexWrap.hidden = view !== 'dex';
     nativeWrap.hidden = view !== 'native';
-    if (view === 'dex') {
-      const blocked = $('dexBlocked');
-      if (deployedLike) {
-        if (blocked) blocked.hidden = true;
-        frame.hidden = false;
-        if (!frame.src) frame.src = frame.dataset.src;
-      } else {
-        frame.hidden = true;
-        if (blocked) blocked.hidden = false;
-      }
+    if (view === 'dex') loadDex();
+    if (view === 'native') {
+      clearTimeout(dexRetryTimer);
+      if (!nativeLoaded) { nativeLoaded = true; loadDetailChart(pool, ca, currentTf, priceUsd); }
     }
-    if (view === 'native' && !nativeLoaded) { nativeLoaded = true; loadDetailChart(pool, ca, currentTf, priceUsd); }
   };
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => show(b.dataset.view); });
   document.querySelectorAll('[data-tf]').forEach(b => {
@@ -1358,13 +1399,10 @@ function wireDetailChart(pool, ca, priceUsd) {
     refresh.textContent = '↻ Refreshing…';
     loadDetailChart(pool, ca, currentTf, priceUsd).finally(() => { refresh.textContent = '↻ Refresh chart'; });
   };
-  if (deployedLike) {
-    show('dex');
-  } else {
-    if (note) note.innerHTML = 'Native live chart for this pool (candles + volume). On the deployed site this panel is the real DexScreener chart + trades. '
-      + '<a href="https://dexscreener.com/base/' + esc(pool) + '" target="_blank" rel="noopener" style="color:var(--blue2);font-weight:750">Open DexScreener ↗</a>';
-    show('native');
-  }
+  if (note) note.innerHTML = 'Live chart for this pool. DexScreener loads here once it indexes the pair; the native chart is available immediately. '
+    + '<a href="https://dexscreener.com/base/' + esc(pool) + '" target="_blank" rel="noopener" style="color:var(--blue2);font-weight:750">Open DexScreener ↗</a>';
+  show('native');
+  checkDexPair();
 }
 /* Native candlestick chart — GeckoTerminal OHLCV for the token's own pool.
    (DexScreener iframe embeds are blocked inside preview panels.) */
