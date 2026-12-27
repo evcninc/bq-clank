@@ -80,6 +80,14 @@ export function config() {
     clankerFactory: CLANKER_FACTORY,
     launcher: isAddress(launcher) ? launcher : null,
     registry: isAddress(registry) ? registry : null,
+    registries: [
+      ...(isAddress(registry) ? [{ address: registry, deployBlock: process.env.BQ_REGISTRY_DEPLOY_BLOCK || null }] : []),
+      // Launcher v1 registry (dev-buy output stuck in v1 launcher; v2 replaces it).
+      // Kept readable forever so v1 BQ-Sealed tokens stay verified.
+      ...(registry.toLowerCase() !== '0x9cde0037c06f22ca8b3d4064b6cae9086e0c3b16'
+        ? [{ address: '0x9cde0037c06f22ca8b3d4064b6cae9086e0c3b16', deployBlock: '75978286' }] : []),
+    ],
+    launcherV2: process.env.BQ_LAUNCHER_V2 === '1',
     keyVersion: Number(process.env.BQ_KEY_VERSION || 0),
     sealConfigured: !!keys,
     mlPublicKey: keys ? bytesToHex(keys.ml.publicKey) : null,
