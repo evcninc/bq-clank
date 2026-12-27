@@ -21,6 +21,11 @@ import {BQRegistry} from "./BQRegistry.sol";
 ///         (all unaudited research code — see README.md).
 ///         Key rotation = deploy a new launcher (and a new registry, since
 ///         BQRegistry's launcher is set once) with a bumped keyVersion.
+interface IBQERC20 {
+    function balanceOf(address account) external view returns (uint256);
+    function transfer(address to, uint256 amount) external returns (bool);
+}
+
 contract BQClankerLauncher {
     /// @notice Domain separator baked into every signed digest.
     string public constant domain = "BQCLANK.ClankerV5.Launcher.v1";
@@ -49,6 +54,7 @@ contract BQClankerLauncher {
     uint256 private _guard = 1;
 
     event Launched(address indexed creator, address indexed expectedToken, bytes32 manifestHash, bytes32 digest);
+    event DevBuyForwarded(address indexed creator, address indexed token, uint256 amount);
 
     error ZeroAddress();
     error BadKeyHandle();
@@ -59,6 +65,7 @@ contract BQClankerLauncher {
     error CallFailed(bytes returnData);
     error TokenNotDeployed(address token);
     error ReentrantCall();
+    error DevBuyForwardFailed();
 
     modifier nonReentrant() {
         if (_guard != 1) revert ReentrantCall();
@@ -196,10 +203,27 @@ contract BQClankerLauncher {
 
         nonceOf[creator]++;
 
+        // Clanker sends dev-buy output to the factory caller (this contract).
+        // Snapshot the balance so exactly the bought amount can be forwarded
+        // to the creator after the launch — never pre-existing funds.
+        uint256 balanceBefore = 0;
+        if (expectedToken.code.length > 0) {
+            try IBQERC20(expectedToken).balanceOf(address(this)) returns (uint256 b) {
+                balanceBefore = b;
+            } catch {}
+        }
+
         bool ok;
         (ok, returnData) = clankerFactory.call{value: msg.value}(clankerCalldata);
         if (!ok) revert CallFailed(returnData);
         if (expectedToken.code.length == 0) revert TokenNotDeployed(expectedToken);
+
+        uint256 balanceAfter = IBQERC20(expectedToken).balanceOf(address(this));
+        if (balanceAfter > balanceBefore) {
+            uint256 bought = balanceAfter - balanceBefore;
+            if (!IBQERC20(expectedToken).transfer(creator, bought)) revert DevBuyForwardFailed();
+            emit DevBuyForwarded(creator, expectedToken, bought);
+        }
 
         registry.record(expectedToken, creator, manifestHash, digest, keyVersion);
         emit Launched(creator, expectedToken, manifestHash, digest);
