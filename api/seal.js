@@ -49,21 +49,47 @@ function parseLogo(dataUrl) {
 }
 
 async function pinLogoToIpfs(logo) {
-  const form = new FormData();
-  form.append('file', new Blob([logo.buf], { type: logo.mime }), 'bq-clank-logo.' + logo.ext);
-  const r = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + process.env.PINATA_JWT },
-    body: form,
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!r.ok) {
-    const detail = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 180);
-    throw new Error('Logo pinning failed (Pinata ' + r.status + (detail ? ': ' + detail : '') + '). Launch stopped — your token will not go live without its logo.');
-  }
-  const j = await r.json();
-  if (!j.IpfsHash) throw new Error('Logo pinning returned no hash. Launch stopped.');
-  return 'ipfs://' + j.IpfsHash;
+  const jwt = process.env.PINATA_JWT;
+  const errors = [];
+  // Pinata v3 uploads API (current keys)
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([logo.buf], { type: logo.mime }), 'bq-clank-logo.' + logo.ext);
+    form.append('network', 'public');
+    const r = await fetch('https://uploads.pinata.cloud/v3/files', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + jwt },
+      body: form,
+      signal: AbortSignal.timeout(30000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const cid = j && j.data && (j.data.cid || j.data.IpfsHash);
+      if (cid) return 'ipfs://' + cid;
+      errors.push('v3 returned no CID');
+    } else {
+      errors.push('v3 ' + r.status + ': ' + (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 140));
+    }
+  } catch (e) { errors.push('v3 ' + String(e.message || e).slice(0, 100)); }
+  // Legacy pinning API (older keys)
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([logo.buf], { type: logo.mime }), 'bq-clank-logo.' + logo.ext);
+    const r = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + jwt },
+      body: form,
+      signal: AbortSignal.timeout(30000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.IpfsHash) return 'ipfs://' + j.IpfsHash;
+      errors.push('legacy returned no hash');
+    } else {
+      errors.push('legacy ' + r.status + ': ' + (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 140));
+    }
+  } catch (e) { errors.push('legacy ' + String(e.message || e).slice(0, 100)); }
+  throw new Error('Logo pinning failed (Pinata ' + errors.join(' | ') + '). Launch stopped — your token will not go live without its logo.');
 }
 
 export default async function handler(req, res) {
