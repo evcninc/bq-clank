@@ -7,7 +7,7 @@ const { ethers } = require("hardhat");
 // these tests exercise the gate logic (both signatures required, nonce,
 // deadline, registry), not ML-DSA-65 / SLH-DSA verification itself.
 
-const ML_PUBLIC_KEY = "0x" + "11".repeat(64); // stand-in bytes, mock only
+const ML_PUBLIC_KEY = "0x" + "11".repeat(40); // 40-byte handle stand-in, mock only
 const SLH_PUBLIC_KEY = "0x" + "22".repeat(32);
 const KEY_VERSION = 1n;
 const MANIFEST_HASH = ethers.keccak256(ethers.toUtf8Bytes("bq-clank manifest v1"));
@@ -58,6 +58,10 @@ describe("BQ CLANK dual PQ launch gate", function () {
     slhVerifier = await (await ethers.getContractFactory("MockBQVerifier")).deploy();
     registry = await (await ethers.getContractFactory("BQRegistry")).deploy();
     factory = await (await ethers.getContractFactory("MockClankerFactory")).deploy();
+    // Keys are pre-registered in separate transactions (smart-account
+    // wallets reject the old single ~16.25M-gas constructor).
+    const mlKey = await mlVerifier.register.staticCall(ML_PUBLIC_KEY); // mock register is pure
+    const slhKey = await slhVerifier.register.staticCall(SLH_PUBLIC_KEY);
     launcher = await (
       await ethers.getContractFactory("BQClankerLauncher")
     ).deploy(
@@ -65,8 +69,10 @@ describe("BQ CLANK dual PQ launch gate", function () {
       await slhVerifier.getAddress(),
       await registry.getAddress(),
       await factory.getAddress(),
-      ML_PUBLIC_KEY,
-      SLH_PUBLIC_KEY,
+      mlKey,
+      slhKey,
+      ethers.keccak256(ML_PUBLIC_KEY),
+      ethers.keccak256(SLH_PUBLIC_KEY),
       KEY_VERSION
     );
     await registry.setLauncher(await launcher.getAddress());
