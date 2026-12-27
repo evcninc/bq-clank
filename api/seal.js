@@ -168,7 +168,15 @@ export default async function handler(req, res) {
     // Caller is the launcher contract: it is msg.sender when it forwards
     // the calldata to Clanker, so salt mining and the predicted token
     // address must be computed for the launcher, not the user wallet.
-    const clanker = new Clanker({ publicClient: client });
+    // The SDK simulates the dev buy from the caller (the launcher contract,
+    // balance 0) to set minAmountOut. Give the simulation a state override
+    // balance — the real ETH arrives with the user's launch transaction.
+    const simClient = Object.create(client);
+    simClient.simulateContract = args => client.simulateContract({
+      ...args,
+      stateOverride: [{ address: cfg.launcher, balance: parseEther('10') }],
+    });
+    const clanker = new Clanker({ publicClient: simClient });
     const tx = await clanker.getDeployTransaction(token, { account: cfg.launcher });
     const clankerCalldata = encodeFunctionData({ abi: tx.abi, functionName: tx.functionName, args: tx.args });
     const value = BigInt(tx.value || 0n);
