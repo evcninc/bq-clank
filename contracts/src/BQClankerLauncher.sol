@@ -31,9 +31,10 @@ contract BQClankerLauncher {
     /// @notice Clanker v5 factory (Base: 0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0).
     address public immutable clankerFactory;
 
-    /// @notice Registered key bytes returned by mlVerifier.register(mlPublicKey).
+    /// @notice Pre-registered ML-DSA-65 key handle (40-byte pointer pair from
+    ///         BQMLDSA65Verifier.register, done in its own transaction).
     bytes public mlKey;
-    /// @notice Registered key bytes returned by slhVerifier.register(slhPublicKey).
+    /// @notice Pre-registered SLH-DSA key bytes (the 32-byte public key).
     bytes public slhKey;
     /// @notice keccak256 of the standard ML-DSA-65 public key (1,952 bytes).
     bytes32 public immutable mlPublicKeyHash;
@@ -50,6 +51,7 @@ contract BQClankerLauncher {
     event Launched(address indexed creator, address indexed expectedToken, bytes32 manifestHash, bytes32 digest);
 
     error ZeroAddress();
+    error BadKeyHandle();
     error Expired();
     error AlreadyRecorded(address token);
     error BadMLSignature();
@@ -69,31 +71,47 @@ contract BQClankerLauncher {
     /// @param slhVerifier_ deployed SLH-DSA-SHA2-128s verifier
     /// @param registry_ deployed BQRegistry (call registry.setLauncher(this) next)
     /// @param clankerFactory_ Clanker v5 factory
-    /// @param mlPublicKey standard ML-DSA-65 public key
-    /// @param slhPublicKey standard SLH-DSA-SHA2-128s public key
+    /// @param mlKey_ handle returned by mlVerifier.register(mlPublicKey),
+    ///        registered in a SEPARATE transaction before deployment.
+    ///        Registering inside this constructor made one ~16.25M-gas
+    ///        transaction that smart-account wallets (OKX, MetaMask)
+    ///        reject before broadcast; split out, every step is small.
+    /// @param slhKey_ handle returned by slhVerifier.register(slhPublicKey)
+    /// @param mlPublicKeyHash_ keccak256 of the standard ML-DSA-65 public key
+    /// @param slhPublicKeyHash_ keccak256 of the standard SLH-DSA public key
     /// @param keyVersion_ version tag recorded with every launch
+    /// @dev    A wrong handle can only make verification fail (denial of
+    ///         service on this deployment) — it cannot forge a seal, since
+    ///         verify still checks real signatures against the registered
+    ///         expanded key. The deploy page must prove
+    ///         isValidDualSignature == (true, true) before locking the
+    ///         registry to this launcher.
     constructor(
         IBQVerifier mlVerifier_,
         IBQVerifier slhVerifier_,
         BQRegistry registry_,
         address clankerFactory_,
-        bytes memory mlPublicKey,
-        bytes memory slhPublicKey,
+        bytes memory mlKey_,
+        bytes memory slhKey_,
+        bytes32 mlPublicKeyHash_,
+        bytes32 slhPublicKeyHash_,
         uint64 keyVersion_
     ) {
         if (
             address(mlVerifier_) == address(0) || address(slhVerifier_) == address(0)
                 || address(registry_) == address(0) || clankerFactory_ == address(0)
         ) revert ZeroAddress();
+        if (mlKey_.length != 40 || slhKey_.length != 32) revert BadKeyHandle();
+        if (mlPublicKeyHash_ == bytes32(0) || slhPublicKeyHash_ == bytes32(0)) revert BadKeyHandle();
         mlVerifier = mlVerifier_;
         slhVerifier = slhVerifier_;
         registry = registry_;
         clankerFactory = clankerFactory_;
-        mlPublicKeyHash = keccak256(mlPublicKey);
-        slhPublicKeyHash = keccak256(slhPublicKey);
+        mlKey = mlKey_;
+        slhKey = slhKey_;
+        mlPublicKeyHash = mlPublicKeyHash_;
+        slhPublicKeyHash = slhPublicKeyHash_;
         keyVersion = keyVersion_;
-        mlKey = mlVerifier_.register(mlPublicKey);
-        slhKey = slhVerifier_.register(slhPublicKey);
     }
 
     receive() external payable {}
