@@ -18,7 +18,7 @@ launch manifest and calldata — ML-DSA-65 (FIPS 204) and SLH-DSA-SHA2-128s
 | `api/status.js` | Public config: launcher/registry addresses, protocol public keys, readiness. No secrets. |
 | `api/markets.js` | Fresh Clanker v5 markets proxy with two filters: All Clanker v5 and BQ-Sealed (BQ CLANK). Sealed rows come only from BQRegistry records, never from token names. |
 | `api/seal.js` | The gate, server side: builds the exact Clanker v5 deploy tx (launcher as caller), hashes manifest + calldata + value + deadline + nonce, seals the digest with both protocol keys. Fail-closed without env. |
-| `contracts/` | `BQClankerLauncher` + `BQRegistry` + verifier interface, Hardhat tests (13/13 local). See `contracts/README.md`. |
+| `contracts/` | `BQClankerLauncher` + `BQRegistry` + `BQMLDSA65Verifier`/`BQMLDSA65Kernel` (ML-DSA-65 register/verify wrapper built on solidity-pqc's core) + SLH-DSA verifier, Hardhat tests (19/19 local, incl. real ML+SLH signatures). See `contracts/README.md`. |
 | `scripts/keygen.mjs` | Generates protocol Key v0 seeds into `.env.local` (0600). Prints public keys only. |
 
 ## Launch flow
@@ -44,13 +44,15 @@ routing, wallet or dev buy after sealing invalidates the seal.
 
 1. `npm install`, then `node scripts/keygen.mjs` — back up `.env.local`
    offline. Never paste seeds in chat.
-2. Deploy contracts per `contracts/README.md` (verifiers → registry →
-   launcher → `setLauncher`). **Blocker:** solidity-pqc 0.1.0 ships the
-   SLH-DSA-128s verifier and ML-DSA-65 core, but no ML-DSA-65
-   register/verify wrapper yet — that wrapper must be written following
-   the MLDSA44Verifier pattern and audited before mainnet. Verifiers are
-   unaudited research code; do not deploy to mainnet without EL's explicit
-   confirmation and an audit decision.
+2. Deploy contracts per `contracts/README.md` (Keccak helper → ML-DSA-65
+   kernel → ML-DSA-65 wrapper → SLH-DSA verifier → registry → launcher →
+   `setLauncher`). The ML-DSA-65 register/verify wrapper is built and
+   tested locally and on a Base fork (deploy + register + verify only —
+   no token was launched in testing, and none should be until EL gives a
+   separate order). Contracts are NOT deployed yet and have had no
+   external audit; verifiers are unaudited research code, so do not
+   deploy to mainnet without EL's explicit confirmation and an audit
+   decision. Deployment itself creates no token.
 3. Set Vercel env: `BQ_LAUNCHER_ADDRESS`, `BQ_REGISTRY_ADDRESS`,
    `BQ_MLDSA65_SEED_HEX`, `BQ_SLHDSA_SEED_HEX`, `BQ_KEY_VERSION=0`,
    optional `PINATA_JWT` (logo pinning), optional `BASE_RPC_URL`, and
