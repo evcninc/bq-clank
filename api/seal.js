@@ -121,6 +121,12 @@ export default async function handler(req, res) {
   if (!name) return res.status(400).json({ error: 'Token name is required.' });
   if (!/^[A-Z0-9]{1,16}$/.test(symbol)) return res.status(400).json({ error: 'Symbol must be 1–16 letters/numbers.' });
   if (!(tax >= 1 && tax <= 10)) return res.status(400).json({ error: 'Tax must be 1–10%.' });
+  // Dev-buy output lands in the launcher contract (Clanker sends it to the
+  // factory caller), and the launcher has no rescue path. Refuse dev buys
+  // until launcher v2 forwards bought tokens to the creator.
+  if (devBuyEth !== '0' && Number(devBuyEth) > 0) {
+    return res.status(400).json({ error: 'Dev buy is temporarily disabled: bought tokens would land in the launcher contract instead of your wallet. Launch with dev buy 0 and buy right after launch.' });
+  }
   let devBuyWei;
   try {
     devBuyWei = parseEther(devBuyEth);
