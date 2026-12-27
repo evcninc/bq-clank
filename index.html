@@ -561,6 +561,8 @@ textarea.inp{min-height:92px;resize:vertical}
             </div>
             <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
             <button type="button" id="logoRemove" class="btn ghost" style="display:none;margin-top:10px">Remove logo</button>
+            <label class="f" for="fLogoUrl">Logo URL <span class="opt">Optional — use instead of upload</span></label>
+            <input class="inp" id="fLogoUrl" placeholder="https://…/logo.png">
             <div class="two">
               <div><label class="f" for="fName">Name</label>
                 <input class="inp" id="fName" placeholder="Name your coin" maxlength="64"></div>
@@ -1951,7 +1953,7 @@ $('sealBtn').addEventListener('click', async () => {
         body: JSON.stringify({
           creator: account, name: f.name, symbol: f.symbol, description: f.description,
           socials: f.socials, tax, routing, devBuyEth: f.devBuyEth,
-          ...(logoDataUrl ? { logoDataUrl } : {}),
+           ...(logoDataUrl ? { logoDataUrl } : ($('fLogoUrl').value.trim() ? { imageUrl: $('fLogoUrl').value.trim() } : {})),
         }),
       });
       pkg = await res.json();
