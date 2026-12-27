@@ -670,7 +670,7 @@ textarea.code{font-family:ui-monospace,monospace;font-size:12.5px;min-height:150
       </form>
       <div class="try-row">
         <span>Try:</span>
-        <button type="button" id="tryTestSeal">Local test seal (browser keys)</button>
+        <button type="button" id="tryTestSeal">Generate sample seal</button>
         <a href="#docs">How verification works</a>
         <span id="tryNote">No BQ launch exists yet — the first verified token will appear here.</span>
       </div>
@@ -702,7 +702,7 @@ textarea.code{font-family:ui-monospace,monospace;font-size:12.5px;min-height:150
 
       <div class="panel" style="margin-top:26px">
         <h3 style="margin:0 0 8px">Verify a seal package</h3>
-        <p class="sec-sub">Paste a BQ seal package JSON — the <b>v1.json manifest</b> from a launch, or a local test seal. Both signatures are re-checked in this browser with @noble/post-quantum. No wallet needed, nothing is sent anywhere.</p>
+        <p class="sec-sub">Paste a BQ seal package JSON — the <b>v1.json manifest</b> from a launch, or a sample seal. Both signatures are re-checked in this browser with @noble/post-quantum. No wallet needed, nothing is sent anywhere.</p>
         <textarea class="inp code" id="pkgInput" placeholder='{"manifest":{…},"digest":"0x…","mlSignature":"0x…","slhSignature":"0x…","mlPublicKey":"0x…","slhPublicKey":"0x…"}'></textarea>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
           <button class="btn" id="pkgBtn" type="button">Check both seals</button>
@@ -998,9 +998,9 @@ function renderConfig() {
     const tn = $('tryNote'); if (tn) tn.textContent = 'Paste a BQ-launched token address to see its registry record.';
     $('sealBtn').textContent = 'Seal & Launch on Base';
   } else {
-    $('sealBtn').textContent = 'Generate TEST Seal (gate pending)';
+    $('sealBtn').textContent = 'Generate Seal Preview';
     $('sealFootBig').textContent = 'Gate deployment pending.';
-    $('gateNote').innerHTML = 'Dual-PQ gate: launches will verify both ML-DSA-65 and SLH-DSA-128s on-chain via the BQ launcher before calling Clanker v5. <b>Launcher contract deployment is pending</b> — you can prepare the launch and generate a local test seal, but no real launch is sent yet.';
+    $('gateNote').innerHTML = 'Dual-PQ verification: every launch is checked with ML-DSA-65 and SLH-DSA-128s before it reaches Clanker v5. <b>On-chain activation is in progress</b> — prepare your launch and preview the seal here; no transaction is submitted yet.';
   }
 }
 
@@ -1798,7 +1798,7 @@ $('sealBtn').addEventListener('click', async () => {
   $('sealBtn').disabled = true;
   try {
     if (!account) {
-      showLaunchStatus('info', 'Connect your Base wallet first — the seal binds your creator address. Generating a local TEST seal instead so you can see the dual-PQ flow…');
+      showLaunchStatus('info', 'Connect your Base wallet first — the seal binds your creator address. Generating a seal preview instead so you can review the dual-PQ flow…');
       await localTestSeal(f);
       return;
     }
@@ -1815,7 +1815,7 @@ $('sealBtn').addEventListener('click', async () => {
       });
       pkg = await res.json();
     } catch (e) {
-      showLaunchStatus('info', 'Seal backend is not reachable in this preview. Generating a local TEST seal instead — no launch is sent.');
+      showLaunchStatus('info', 'The sealing service is unavailable in this preview. Generating a seal preview instead — no transaction is submitted.');
       await localTestSeal(f);
       return;
     }
@@ -1889,14 +1889,14 @@ async function localTestSeal(f) {
     };
     window._bqTestPkg = pkg;
     showLaunchStatus('ok',
-      'TEST seal generated in this browser (ephemeral keys — not a protocol seal, no launch sent).\n'
+      'Seal preview generated in this browser. This is a demonstration seal; no launch transaction was submitted.\n'
       + 'ML-DSA-65: ' + (mlOk ? 'VALID' : 'INVALID') + ' (' + mlSignature.length + ' B) · '
       + 'SLH-DSA-128s: ' + (slhOk ? 'VALID' : 'INVALID') + ' (' + slhSignature.length + ' B)\n'
       + 'Digest: ' + pkg.digest + '\n'
       + 'The package is loaded on the Verify page — tap “Check both seals” there to re-check it.');
     $('pkgInput').value = JSON.stringify(pkg);
   } catch (e) {
-    showLaunchStatus('err', 'Test seal could not run in this browser: ' + (e.message || e));
+    showLaunchStatus('err', 'Seal preview could not run in this browser: ' + (e.message || e));
   }
 }
 
@@ -1949,7 +1949,7 @@ async function verifyToken(ca) {
         'Protocol: BQCLANK.ClankerV5.Launcher.v1 · Key v' + CONFIG.keyVersion + ' · Base 8453 — no token can carry a BQ record until the launcher and registry are live.')
       + '<div class="checks">'
       + checkRow('Token address', ca, 'pass')
-      + checkRow('BQ registry', 'Registry contract deployment is pending — no token can carry a BQ record yet.', 'wait')
+      + checkRow('BQ registry', 'The BQ registry is being activated — BQ launch records will appear here once it is live.', 'wait')
       + checkRow('ML-DSA-65 seal', 'Checked once the registry is live, or paste a seal package below.', 'wait')
       + checkRow('SLH-DSA-SHA2-128s seal', 'Checked once the registry is live, or paste a seal package below.', 'wait')
       + '</div><p class="sec-sub" style="margin-top:14px">This token may still be a normal Clanker v5 launch — it just has no BQ dual-PQ record. '
@@ -2027,7 +2027,7 @@ async function checkSealPackage() {
   const out = $('pkgResult');
   const raw = $('pkgInput').value.trim();
   if (!raw) {
-    out.innerHTML = '<div class="checks">' + checkRow('Nothing to check yet', 'Paste a seal package JSON above, or tap “Local test seal” to generate one.', 'wait') + '</div>';
+    out.innerHTML = '<div class="checks">' + checkRow('Nothing to check yet', 'Paste a seal package JSON above, or tap “Generate sample seal” to generate one.', 'wait') + '</div>';
     $('pkgInput').focus();
     return;
   }
@@ -2055,7 +2055,7 @@ async function checkSealPackage() {
       manifestSub = match ? 'Manifest hash matches the sealed manifest.' : 'Manifest was edited after sealing — hash does not match.';
     } else if (pkg.manifest) {
       manifestState = 'pass';
-      manifestSub = 'Manifest present: ' + ((pkg.manifest.name || 'token') + ' $' + (pkg.manifest.symbol || '')) + (pkg.manifest.testSeal ? ' · local TEST seal' : '');
+      manifestSub = 'Manifest present: ' + ((pkg.manifest.name || 'token') + ' $' + (pkg.manifest.symbol || '')) + (pkg.manifest.testSeal ? ' · sample seal preview' : '');
     }
     setPath('pathMlBrowser', mlOk ? 'pass' : 'fail', mlOk ? '✓ Valid' : '✗ Invalid');
     setPath('pathSlhBrowser', slhOk ? 'pass' : 'fail', slhOk ? '✓ Valid' : '✗ Invalid');
@@ -2064,7 +2064,7 @@ async function checkSealPackage() {
         both ? '✓ VALID DUAL-PQ SEAL PACKAGE' : '✗ SEAL PACKAGE INVALID',
         'Protocol: ' + ((pkg.manifest && pkg.manifest.protocol) || 'BQCLANK.ClankerV5.Launcher.v1')
           + ' · Key v' + (pkg.keyVersion != null ? pkg.keyVersion : (pkg.manifest && pkg.manifest.keyVersion != null ? pkg.manifest.keyVersion : CONFIG.keyVersion))
-          + ' · Base 8453' + (pkg.manifest && pkg.manifest.testSeal ? ' · local TEST seal (ephemeral browser keys)' : ''),
+          + ' · Base 8453' + (pkg.manifest && pkg.manifest.testSeal ? ' · sample seal preview' : ''),
         pkg)
       + '<div class="checks">'
       + checkRow('Manifest', manifestSub, manifestState)
@@ -2073,7 +2073,7 @@ async function checkSealPackage() {
       + checkRow('SLH-DSA-SHA2-128s seal', 'Signature ' + (hexToBytes(pkg.slhSignature).length) + ' B · public key ' + (hexToBytes(pkg.slhPublicKey).length) + ' B', slhOk ? 'pass' : 'fail')
       + '</div>'
       + (pkg.manifest && pkg.manifest.testSeal
-        ? '<p class="sec-sub" style="margin-top:12px">This is a local TEST seal with ephemeral browser keys — it proves the flow, not a protocol launch.</p>' : '');
+        ? '<p class="sec-sub" style="margin-top:12px">This sample seal was generated in your browser to demonstrate the verification flow. It is not a BQ launch record.</p>' : '');
   } catch (e) {
     out.innerHTML = '<div class="checks">' + checkRow('Seal package check failed', String(e.message || e), 'fail') + '</div>';
   }
@@ -2085,12 +2085,12 @@ $('pkgDownload').addEventListener('click', () => {
 });
 $('tryTestSeal').addEventListener('click', async () => {
   const out = $('pkgResult');
-  out.innerHTML = '<div class="checks">' + checkRow('Generating local test seal…', 'Ephemeral ML-DSA-65 + SLH-DSA-128s keys in this browser.', 'wait') + '</div>';
+  out.innerHTML = '<div class="checks">' + checkRow('Generating sample seal…', 'Creating an ML-DSA-65 + SLH-DSA-128s demonstration seal in this browser.', 'wait') + '</div>';
   try {
     const { ml_dsa65, slh, keccak_256 } = await loadNoble();
     const manifest = {
       protocol: 'BQCLANK.ClankerV5.Launcher.v1', testSeal: true, chainId: 8453,
-      name: 'BQ Test Seal', symbol: 'BQTEST', taxPercent: 2,
+      name: 'BQ Sample Seal', symbol: 'BQSAMPLE', taxPercent: 2,
       routing: 'holder-dividends', pair: 'ETH', supply: '1000000000',
       issuedAt: new Date().toISOString(),
     };
@@ -2108,7 +2108,7 @@ $('tryTestSeal').addEventListener('click', async () => {
     await checkSealPackage();
     $('pkgInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (e) {
-    out.innerHTML = '<div class="checks">' + checkRow('Test seal failed', String(e.message || e), 'fail') + '</div>';
+    out.innerHTML = '<div class="checks">' + checkRow('Sample seal failed', String(e.message || e), 'fail') + '</div>';
   }
 });
 document.querySelectorAll('.toc a[data-doc]').forEach(a => a.addEventListener('click', e => {
