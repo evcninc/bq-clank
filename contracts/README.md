@@ -23,7 +23,7 @@ fallback satu signature, tidak ada owner, tidak ada jalur upgrade.
 | `src/BQMLDSA65Kernel.sol` | Kernel verifikasi ML-DSA-65 atas expanded key 38.112 byte di calldata (core packed solidity-pqc + SHAKE helper terikat codehash). Hanya cek bentuk blob — jangan percaya langsung untuk key yang tidak diekspansi sendiri; entry point aman adalah wrapper. |
 | `src/BQMLDSA65Verifier.sol` | Wrapper register/verify ML-DSA-65 pola MLDSA44Verifier: `register` mengekspansi public key standar 1.952 byte on-chain (ExpandA, NTT(t1·2^13), tr) dan menyimpan expanded key 38.112 byte sebagai **dua** chunk SSTORE2 (melebihi EIP-170 bila satu), key handle = pasangan pointer 40 byte yang wajib terdaftar bersama (anti key-substitution/mixing). `verify` hanya menerima pasangan terdaftar, lalu staticcall kernel. |
 | `src/BQVerifiers.sol` | Import shim supaya Hardhat meng-compile `SLHDSASHA2128sVerifier` solidity-pqc apa adanya + daftar urutan deploy. |
-| `src/BQClankerLauncher.sol` | Gerbangnya. Immutable: `mlVerifier`, `slhVerifier`, `registry`, `clankerFactory`, `mlPublicKeyHash`, `slhPublicKeyHash`, `keyVersion`. `mlKey`/`slhKey` hasil `register` di constructor. Nonce per creator, reentrancy guard, `receive()` payable. |
+| `src/BQClankerLauncher.sol` | Gerbangnya. Immutable: `mlVerifier`, `slhVerifier`, `registry`, `clankerFactory`, `mlPublicKeyHash`, `slhPublicKeyHash`, `keyVersion`. `mlKey`/`slhKey` handle pre-registered (register di tx terpisah, bukan constructor). Nonce per creator, reentrancy guard, `receive()` payable. |
 | `src/mocks/` | `MockBQVerifier` + `MockClankerFactory` (+ `MockToken`) untuk tes lokal saja. **Bukan kriptografi** — signature mock = `keccak256(abi.encode(key, digest))`, bisa dipalsukan siapa pun. Jangan pernah deploy sebagai verifier beneran. |
 
 Clanker v5 factory di Base: `0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0`.
@@ -90,14 +90,21 @@ baru**, karena launcher di registry hanya bisa diset sekali.
 3. **Verifier SLH-DSA-SHA2-128s** — `SLHDSASHA2128sVerifier` dari
    solidity-pqc 0.1.0 (`src/slhdsa/`), sudah memenuhi `IBQVerifier`.
 4. **`BQRegistry`** — deploy biasa; deployer adalah satu-satunya yang bisa
-   langkah 5.
-5. **`BQClankerLauncher`** — constructor:
-   `(mlVerifier, slhVerifier, registry, clankerFactory, mlPublicKey, slhPublicKey, keyVersion)`.
-   Constructor memanggil `register` ke kedua verifier dan menyimpan hash
-   kedua public key.
-6. **`registry.setLauncher(launcher)`** — sekali, oleh deployer registry.
+   langkah lock terakhir.
+5. **Register Key v0 terpisah** — `wrapper.register(mlPublicKey)` lalu
+   `slhVerifier.register(slhPublicKey)`, masing-masing tx sendiri.
+   Halaman deploy memprediksi handle via `eth_call`, lalu memverifikasi
+   handle terikat hash public key + signature uji. Register di dalam
+   constructor launcher (satu tx 16.251.013 gas) ditolak smart account
+   OKX/MetaMask sebelum broadcast — itu penyebab deploy pertama gagal.
+6. **`BQClankerLauncher`** — constructor:
+   `(mlVerifier, slhVerifier, registry, clankerFactory, mlKey, slhKey, mlPublicKeyHash, slhPublicKeyHash, keyVersion)`
+   dengan handle pre-registered. Handle salah hanya membuat verify gagal
+   (DoS), tidak bisa memalsukan seal.
+7. **`registry.setLauncher(launcher)`** — sekali, oleh deployer registry,
+   hanya setelah halaman membuktikan `isValidDualSignature` true/true.
    Setelah ini registry terkunci selamanya ke launcher tersebut.
-7. Verifikasi: `mlPublicKeyHash`/`slhPublicKeyHash` cocok dengan kunci yang
+8. Verifikasi: `mlPublicKeyHash`/`slhPublicKeyHash` cocok dengan kunci yang
    dipegang backend signer, `isValidDualSignature` true untuk pasangan
    signature uji. Launch token apa pun menunggu perintah EL terpisah —
    deploy kontrak saja tidak membuat token.
@@ -107,9 +114,10 @@ baru**, karena launcher di registry hanya bisa diset sekali.
 - Terukur di fork Base (27 Des 2026, `scripts/fork-check.cjs`, deploy +
   register + verify saja, **tanpa launch token**): helper 5.015.365,
   kernel 4.374.065, wrapper 1.617.381, SLH verifier 554.002, registry
-  414.783, launcher 16.251.013 (termasuk register ML-DSA-65 ±14,89 juta:
-  ExpandA + code deposit 38 KB), `setLauncher` 45.037 — total set kontrak
-  **±28,27 juta gas**. `isValidDualSignature` (ML+SLH) 2.037.716 gas di
+  414.783, register ML-DSA-65 14.885.474 (ExpandA + code deposit 38 KB),
+  register SLH-DSA 23.140, launcher 1.376.305, `setLauncher` 45.037 —
+  total set kontrak **±28,31 juta gas**, tx terbesar 14,89 juta.
+  `isValidDualSignature` (ML+SLH) 2.015.034 gas di
   fork; verify ML saja ±1,15 juta gas lokal.
 - Launch nyata belum diukur dan tidak dites ke factory Clanker (batas EL):
   dual verify ±2,04 juta + biaya launch Clanker v5 itu sendiri. Angka
@@ -122,7 +130,7 @@ baru**, karena launcher di registry hanya bisa diset sekali.
 npm test        # hardhat test, jaringan lokal saja
 ```
 
-19 tes (13 gerbang mock + 6 verifier asli): signature ML-DSA-65 asli
+20 tes (13 gerbang mock + 7 verifier asli): signature ML-DSA-65 asli
 (@noble/post-quantum, pk 1.952 B / sig 3.309 B) VALID, tamper/digest lain/
 panjang salah INVALID, pasangan pointer swapped/mixed/tidak terdaftar
 ditolak (key substitution), register pk panjang salah revert, helper
