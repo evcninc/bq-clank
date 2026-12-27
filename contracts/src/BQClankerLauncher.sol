@@ -16,9 +16,9 @@ import {BQRegistry} from "./BQRegistry.sol";
 ///         per-creator nonce, so a signature pair cannot be replayed on
 ///         another chain, contract, creator, token, or action, and cannot
 ///         be reused after a successful launch (nonce moves).
-///         Verifiers come from solidity-pqc 0.1.0 (unaudited research code);
-///         the SLH-DSA-SHA2-128s verifier exists there, an ML-DSA-65
-///         register/verify wrapper does not yet — see README.md.
+///         Verifiers: SLH-DSA-SHA2-128s from solidity-pqc 0.1.0, and
+///         BQMLDSA65Verifier + BQMLDSA65Kernel built on its ML-DSA-65 core
+///         (all unaudited research code — see README.md).
 ///         Key rotation = deploy a new launcher (and a new registry, since
 ///         BQRegistry's launcher is set once) with a bumped keyVersion.
 contract BQClankerLauncher {
