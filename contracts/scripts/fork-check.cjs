@@ -42,13 +42,27 @@ async function main() {
   const ml = ml_dsa65.keygen(new Uint8Array(32).fill(11));
   const slh = slh_dsa_sha2_128s.keygen(new Uint8Array(48).fill(12));
 
+  // Keys pre-registered in separate transactions (deploy page flow):
+  // eth_call predicts the handle, then the real register transaction.
+  const mlKey = await mlVerifier.contract.register.staticCall(ml.publicKey);
+  const mlReg = await (await mlVerifier.contract.register(ml.publicKey)).wait();
+  console.log(`register ML-DSA-65 key: ${mlReg.gasUsed.toString()} gas, handle ${mlKey}`);
+  const slhKey = await slhVerifier.contract.register.staticCall(slh.publicKey);
+  const slhRegTx = await signer.sendTransaction({
+    to: await slhVerifier.contract.getAddress(),
+    data: slhVerifier.contract.interface.encodeFunctionData("register", [slh.publicKey]),
+  });
+  const slhReg = await slhRegTx.wait();
+  console.log(`register SLH-DSA key: ${slhReg.gasUsed.toString()} gas`);
   const launcher = await deploy("BQClankerLauncher", [
     await mlVerifier.contract.getAddress(),
     await slhVerifier.contract.getAddress(),
     await registry.contract.getAddress(),
     CLANKER_V5_FACTORY,
-    ml.publicKey,
-    slh.publicKey,
+    mlKey,
+    slhKey,
+    ethers.keccak256(ml.publicKey),
+    ethers.keccak256(slh.publicKey),
     0,
   ]);
   const setReceipt = await (await registry.contract.setLauncher(await launcher.contract.getAddress())).wait();
