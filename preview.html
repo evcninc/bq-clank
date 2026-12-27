@@ -2107,9 +2107,15 @@ async function verifyToken(ca) {
     const { keccak_256 } = await loadNoble();
     const selector = bytesToHex(keccak_256(new TextEncoder().encode('getRecord(address)'))).slice(0, 10);
     const data = selector + pad32(ca);
-    const raw = await rpcCall('eth_call', [{ to: CONFIG.registry, data }, 'latest']);
-    const words = raw.slice(2).match(/.{64}/g) || [];
-    const exists = words.length >= 6 && BigInt('0x' + words[5]) !== 0n;
+    const registryList = (CONFIG.registries && CONFIG.registries.length)
+      ? CONFIG.registries.map(r => r.address || r) : [CONFIG.registry];
+    let words = [], exists = false, foundRegistry = CONFIG.registry;
+    for (const reg of registryList) {
+      const raw = await rpcCall('eth_call', [{ to: reg, data }, 'latest']);
+      words = raw.slice(2).match(/.{64}/g) || [];
+      exists = words.length >= 6 && BigInt('0x' + words[5]) !== 0n;
+      if (exists) { foundRegistry = reg; break; }
+    }
     if (!exists) {
       out.innerHTML = verifyBanner('fail', '✗ NO BQ RECORD',
           'No registry record for ' + ca + ' — this token did not launch through the BQ gate.')
@@ -2130,7 +2136,7 @@ async function verifyToken(ca) {
       protocol: 'BQCLANK.ClankerV5.Launcher.v1', chainId: 8453,
       token: ca, creator, manifestHash, digest, keyVersion,
       recordedAt: new Date(ts * 1000).toISOString(),
-      registry: CONFIG.registry, launcher: CONFIG.launcher,
+      registry: foundRegistry, launcher: CONFIG.launcher,
     };
     setPath('pathMlEvm', 'pass', '✓ Valid');
     setPath('pathSlhEvm', 'pass', '✓ Valid');
