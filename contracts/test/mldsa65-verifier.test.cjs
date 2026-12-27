@@ -149,6 +149,17 @@ describe("BQMLDSA65Verifier (real ML-DSA-65 + SLH-DSA)", function () {
   it("launcher end-to-end with real ML+SLH verifiers and MOCK factory (no Clanker token)", async function () {
     const registry = await (await ethers.getContractFactory("BQRegistry")).deploy();
     const factory = await (await ethers.getContractFactory("MockClankerFactory")).deploy();
+    // Pre-register keys in their own transactions, exactly like the
+    // deploy page: eth_call predicts the handle, then the real register tx.
+    const mlKey = await mlVerifier.register.staticCall(ml.publicKey);
+    const mlRegReceipt = await (await mlVerifier.register(ml.publicKey)).wait();
+    console.log("      register ML-DSA-65 key (separate tx):", mlRegReceipt.gasUsed.toString(), "gas");
+    assert.equal(ethers.getBytes(mlKey).length, 40);
+    // SLH register is pure (handle = public key); the deploy page still
+    // sends it as its own small transaction for a uniform flow.
+    const slhKey = await slhVerifier.register.staticCall(slh.publicKey);
+    const slhRegGas = await slhVerifier.register.estimateGas(slh.publicKey);
+    console.log("      register SLH-DSA key (separate tx est.):", slhRegGas.toString(), "gas");
     const launcher = await (
       await ethers.getContractFactory("BQClankerLauncher")
     ).deploy(
@@ -156,16 +167,17 @@ describe("BQMLDSA65Verifier (real ML-DSA-65 + SLH-DSA)", function () {
       await slhVerifier.getAddress(),
       await registry.getAddress(),
       await factory.getAddress(),
-      ml.publicKey,
-      slh.publicKey,
+      mlKey,
+      slhKey,
+      ethers.keccak256(ml.publicKey),
+      ethers.keccak256(slh.publicKey),
       0
     );
     const launcherReceipt = await launcher.deploymentTransaction().wait();
-    console.log("      deploy BQClankerLauncher (registers both keys):", launcherReceipt.gasUsed.toString(), "gas");
+    console.log("      deploy BQClankerLauncher (pre-registered keys):", launcherReceipt.gasUsed.toString(), "gas");
     await registry.setLauncher(await launcher.getAddress());
 
-    // The launcher registered the protocol ML key itself: its handle is a
-    // fresh pair bound to the same public key hash.
+    // The pre-registered handle is bound to the same public key hash.
     assert.equal(await launcher.mlPublicKeyHash(), ethers.keccak256(ml.publicKey));
     assert.equal(await launcher.slhPublicKeyHash(), ethers.keccak256(slh.publicKey));
     assert.equal(ethers.getBytes(await launcher.mlKey()).length, 40);
@@ -212,5 +224,35 @@ describe("BQMLDSA65Verifier (real ML-DSA-65 + SLH-DSA)", function () {
       launcher,
       "AlreadyRecorded"
     );
+  });
+
+  it("launcher rejects bad handles; a wrong handle only fails verify (no forgery)", async function () {
+    const registry = await (await ethers.getContractFactory("BQRegistry")).deploy();
+    const factory = await (await ethers.getContractFactory("MockClankerFactory")).deploy();
+    const Launcher = await ethers.getContractFactory("BQClankerLauncher");
+    const base = [
+      await mlVerifier.getAddress(),
+      await slhVerifier.getAddress(),
+      await registry.getAddress(),
+      await factory.getAddress(),
+    ];
+    const mlHash = ethers.keccak256(ml.publicKey);
+    const slhHash = ethers.keccak256(slh.publicKey);
+    const mlKey = await mlVerifier.register.staticCall(ml.publicKey);
+    await (await mlVerifier.register(ml.publicKey)).wait();
+    // Wrong-length handle reverts.
+    let reverted = false;
+    try { await Launcher.deploy(...base, "0x1234", slh.publicKey, mlHash, slhHash, 0); } catch { reverted = true; }
+    assert.equal(reverted, true);
+    // Fabricated 40-byte handle deploys but dual verify is false: DoS only.
+    const fakeKey = "0x" + "00".repeat(19) + "01" + "00".repeat(19) + "02";
+    const bad = await Launcher.deploy(...base, fakeKey, slh.publicKey, mlHash, slhHash, 0);
+    const digest = ethers.keccak256(ethers.toUtf8Bytes("bq wrong handle digest"));
+    const mlSig = ml_dsa65.sign(ethers.getBytes(digest), ml.secretKey);
+    const slhSig = slh_dsa_sha2_128s.sign(ethers.getBytes(digest), slh.secretKey);
+    assert.deepEqual([...(await bad.isValidDualSignature(digest, mlSig, slhSig))], [false, true]);
+    // Correct handle verifies true/true.
+    const good = await Launcher.deploy(...base, mlKey, slh.publicKey, mlHash, slhHash, 0);
+    assert.deepEqual([...(await good.isValidDualSignature(digest, mlSig, slhSig))], [true, true]);
   });
 });
