@@ -6,9 +6,13 @@ atas digest yang sama — ML-DSA-65 (FIPS 204) **dan** SLH-DSA-SHA2-128s
 (FIPS 205). Satu signature gagal = seluruh transaksi revert. Tidak ada
 fallback satu signature, tidak ada owner, tidak ada jalur upgrade.
 
-> **Jangan deploy ke mainnet tanpa konfirmasi EL + audit.** Verifier
-> post-quantum yang dipakai (solidity-pqc 0.1.0) adalah kode riset
-> **unaudited**, dan wrapper ML-DSA-65-nya bahkan belum ada (lihat di bawah).
+> **Jangan deploy ke mainnet tanpa konfirmasi EL + audit eksternal.**
+> Verifier post-quantum yang dipakai (solidity-pqc 0.1.0) adalah kode riset
+> **unaudited**; wrapper ML-DSA-65 di bawah sudah dibangun + dites lokal dan
+> fork, tapi belum diaudit eksternal dan kontraknya **belum deploy**.
+> Batas EL (27 Des 2026): tahap berikutnya hanya deploy kontrak BQ —
+> **jangan membuat/launch token Clanker apa pun** (termasuk di fork)
+> sampai ada perintah EL terpisah.
 
 ## Kontrak
 
@@ -16,6 +20,9 @@ fallback satu signature, tidak ada owner, tidak ada jalur upgrade.
 |---|---|
 | `src/IBQVerifier.sol` | Interface verifier ERC-7913: `register(bytes publicKey) returns bytes key`, `verify(bytes key, bytes32 digest, bytes signature) returns bytes4` (selector `0x024ad318` = valid). Sama persis dengan `IPQVerifier` di solidity-pqc. |
 | `src/BQRegistry.sol` | Registry ownerless. Deployer set launcher **sekali** via `setLauncher`; sesudah itu hanya launcher yang bisa `record(token, creator, manifestHash, digest, keyVersion)`, sekali per token, tidak bisa ditimpa. `getRecord(token)` untuk baca, event `Recorded`. |
+| `src/BQMLDSA65Kernel.sol` | Kernel verifikasi ML-DSA-65 atas expanded key 38.112 byte di calldata (core packed solidity-pqc + SHAKE helper terikat codehash). Hanya cek bentuk blob — jangan percaya langsung untuk key yang tidak diekspansi sendiri; entry point aman adalah wrapper. |
+| `src/BQMLDSA65Verifier.sol` | Wrapper register/verify ML-DSA-65 pola MLDSA44Verifier: `register` mengekspansi public key standar 1.952 byte on-chain (ExpandA, NTT(t1·2^13), tr) dan menyimpan expanded key 38.112 byte sebagai **dua** chunk SSTORE2 (melebihi EIP-170 bila satu), key handle = pasangan pointer 40 byte yang wajib terdaftar bersama (anti key-substitution/mixing). `verify` hanya menerima pasangan terdaftar, lalu staticcall kernel. |
+| `src/BQVerifiers.sol` | Import shim supaya Hardhat meng-compile `SLHDSASHA2128sVerifier` solidity-pqc apa adanya + daftar urutan deploy. |
 | `src/BQClankerLauncher.sol` | Gerbangnya. Immutable: `mlVerifier`, `slhVerifier`, `registry`, `clankerFactory`, `mlPublicKeyHash`, `slhPublicKeyHash`, `keyVersion`. `mlKey`/`slhKey` hasil `register` di constructor. Nonce per creator, reentrancy guard, `receive()` payable. |
 | `src/mocks/` | `MockBQVerifier` + `MockClankerFactory` (+ `MockToken`) untuk tes lokal saja. **Bukan kriptografi** — signature mock = `keccak256(abi.encode(key, digest))`, bisa dipalsukan siapa pun. Jangan pernah deploy sebagai verifier beneran. |
 
@@ -71,39 +78,43 @@ baru**, karena launcher di registry hanya bisa diset sekali.
 
 ## Urutan deploy (belum dilakukan — jangan tanpa konfirmasi EL)
 
-1. **Verifier ML-DSA-65** — ⚠️ **belum ada di solidity-pqc 0.1.0.** Paket itu
-   menyediakan `MLDSA44Verifier` (ML-DSA-44) dan core ML-DSA-65
-   (`src/mldsa/ZKNOX_dilithium65_core_packed.sol`), tapi **belum ada wrapper
-   `register`/`verify` untuk ML-DSA-65**. Wrapper itu harus ditulis mengikuti
-   pola `MLDSA44Verifier` (register menyimpan public key terkompresi via
-   SSTORE2, verify mengembalikan selector ERC-7913) dan diaudit sebelum
-   dipakai. Sampai wrapper itu ada, launcher tidak bisa dideploy sesuai
-   spesifikasi dual ML-DSA-65 + SLH-DSA.
-2. **Verifier SLH-DSA-SHA2-128s** — `SLHDSASHA2128sVerifier` dari
+1. **Keccak-f[1600] helper** — runtime `helpers/f1600_170.hex` solidity-pqc
+   dideploy apa adanya; kernel/wrapper mengikatnya via codehash
+   `0xc81c3252…20b` dan menolak helper lain.
+2. **Kernel + wrapper ML-DSA-65** — `BQMLDSA65Kernel(helper)` lalu
+   `BQMLDSA65Verifier(kernel)`. Wrapper mengikuti pola `MLDSA44Verifier`
+   (register mengekspansi public key standar via SSTORE2, verify selector
+   ERC-7913), dengan expanded key 38.112 byte dipecah dua chunk karena
+   EIP-170. Verifikasi sesudah deploy: `wrapper.kernel()`,
+   `kernel.f1600Helper()` codehash, dan `isValidDualSignature` launcher.
+3. **Verifier SLH-DSA-SHA2-128s** — `SLHDSASHA2128sVerifier` dari
    solidity-pqc 0.1.0 (`src/slhdsa/`), sudah memenuhi `IBQVerifier`.
-3. **`BQRegistry`** — deploy biasa; deployer adalah satu-satunya yang bisa
+4. **`BQRegistry`** — deploy biasa; deployer adalah satu-satunya yang bisa
    langkah 5.
-4. **`BQClankerLauncher`** — constructor:
+5. **`BQClankerLauncher`** — constructor:
    `(mlVerifier, slhVerifier, registry, clankerFactory, mlPublicKey, slhPublicKey, keyVersion)`.
    Constructor memanggil `register` ke kedua verifier dan menyimpan hash
    kedua public key.
-5. **`registry.setLauncher(launcher)`** — sekali, oleh deployer registry.
+6. **`registry.setLauncher(launcher)`** — sekali, oleh deployer registry.
    Setelah ini registry terkunci selamanya ke launcher tersebut.
-6. Verifikasi: `mlPublicKeyHash`/`slhPublicKeyHash` cocok dengan kunci yang
+7. Verifikasi: `mlPublicKeyHash`/`slhPublicKeyHash` cocok dengan kunci yang
    dipegang backend signer, `isValidDualSignature` true untuk pasangan
-   signature uji, lalu satu launch uji bernilai kecil sebelum dibuka publik.
+   signature uji. Launch token apa pun menunggu perintah EL terpisah —
+   deploy kontrak saja tidak membuat token.
 
 ## Gas
 
-- Perkiraan launch nyata (dual verify ML-DSA-65 + SLH-DSA-SHA2-128s +
-  launch Clanker): **~8,7 juta gas**, mengikuti angka pqclank. Verifikasi
-  SLH-DSA adalah porsi terbesarnya. Ini perkiraan dari model referensi,
-  bukan hasil ukur kontrak ini — ukur ulang di fork Base begitu wrapper
-  ML-DSA-65 ada.
-- Gas lokal terukur (Hardhat, mock verifier — hanya logika gerbang):
-  deploy `BQRegistry` 414.783, deploy `BQClankerLauncher` 1.387.148
-  (termasuk dua `register` mock), satu `launch` sukses 276.936. Angka ini
-  **bukan** perkiraan biaya mainnet.
+- Terukur di fork Base (27 Des 2026, `scripts/fork-check.cjs`, deploy +
+  register + verify saja, **tanpa launch token**): helper 5.015.365,
+  kernel 4.374.065, wrapper 1.617.381, SLH verifier 554.002, registry
+  414.783, launcher 16.251.013 (termasuk register ML-DSA-65 ±14,89 juta:
+  ExpandA + code deposit 38 KB), `setLauncher` 45.037 — total set kontrak
+  **±28,27 juta gas**. `isValidDualSignature` (ML+SLH) 2.037.716 gas di
+  fork; verify ML saja ±1,15 juta gas lokal.
+- Launch nyata belum diukur dan tidak dites ke factory Clanker (batas EL):
+  dual verify ±2,04 juta + biaya launch Clanker v5 itu sendiri. Angka
+  pqclank ±8,7 juta adalah model referensi mereka, bukan ukur kontrak ini.
+- Gas lokal mock (hanya logika gerbang): launch sukses 276.936.
 
 ## Tes
 
@@ -111,7 +122,13 @@ baru**, karena launcher di registry hanya bisa diset sekali.
 npm test        # hardhat test, jaringan lokal saja
 ```
 
-13 tes: launch valid (event + registry + nonce + value diteruskan),
+19 tes (13 gerbang mock + 6 verifier asli): signature ML-DSA-65 asli
+(@noble/post-quantum, pk 1.952 B / sig 3.309 B) VALID, tamper/digest lain/
+panjang salah INVALID, pasangan pointer swapped/mixed/tidak terdaftar
+ditolak (key substitution), register pk panjang salah revert, helper
+codehash binding, launcher end-to-end verifier ML+SLH asli dengan factory
+**mock** (tidak ada token Clanker dibuat), plus 13 tes gerbang: launch
+valid (event + registry + nonce + value diteruskan),
 `digestFor` cocok dengan reproduksi off-chain, `isValidDualSignature`
 per-signature, ML gagal revert, SLH gagal revert, replay gagal (token
 tercatat + nonce bergerak), deadline lewat revert, token sama dua kali
@@ -121,4 +138,5 @@ deployer saja, `record` khusus launcher).
 
 Stack sama dengan `~/workspace/dog-pq-proof/contracts` (Hardhat 2.30,
 ethers 6, solc 0.8.30, viaIR, evm osaka); `node_modules` di-symlink dari
-sana supaya tidak install ulang.
+sana supaya tidak install ulang. Fork rehearsal deploy+register+verify
+(tanpa launch token): `FORK_BASE=1 npx hardhat run scripts/fork-check.cjs`.
